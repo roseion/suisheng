@@ -25,3 +25,5 @@ if [[ ! -f desktop/state/sign.p12 ]]; then
 fi
 apksigner sign --ks desktop/state/sign.p12 --ks-pass file:desktop/state/sign.pass --v4-signing-enabled false --out build/Suisheng.apk "$tmp/aligned.apk"
 apksigner verify --verbose build/Suisheng.apk
+cp build/Suisheng.apk desktop/state/release.apk
+printf '{"code":2,"name":"2.0"}\n' > desktop/state/release.json
