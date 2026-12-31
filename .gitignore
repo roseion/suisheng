@@ -1,0 +1,17 @@
+desktop/state/
+desktop/lib/
+desktop/tokens.txt
+*.onnx
+*.gguf
+*.pem
+*.key
+*.apk
+*.p12
+*.pass
+*.jks
+*.keystore
+*.idsig
+__pycache__/
+.venv/
+build/
+.env

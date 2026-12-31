@@ -1,0 +1,54 @@
+<!doctype html><html lang=zh><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>随声 · 中文输入</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:24px 18px;background:#f2f6f5;color:#14362e;max-width:500px;font:16px/1.5 sans-serif}h1{font-size:24px;margin:0}p{font-size:14px;color:#44645c}button,input,textarea,select{font:inherit;border:0;border-radius:15px;padding:13px;background:white;color:inherit;width:100%}button{font-weight:bold}button:disabled{opacity:.5}button:active{background:#b8e8d9}.row{display:flex;gap:8px;margin:10px 0}.main{background:#006b55;color:white}#mic{touch-action:none;user-select:none;-webkit-user-select:none;font-size:22px;height:122px;border-radius:26px;margin:10px 0}#mic.live{background:#b7402b}input[type=checkbox]{width:auto}textarea{height:140px;resize:vertical}#status{min-height:24px;color:#006b55}summary{padding:12px 0}label{font-size:14px}
+</style><h1>随声 <small>· 中文输入</small></h1><p id=status>正在连接电脑…</p>
+<section id=pair hidden><p>输入电脑显示的 6 位配对码。只在自己的手机上配对。</p><div class=row><input inputmode=numeric maxlength=6 placeholder="配对码" id=pin><button class=main onclick="pairPhone()">连接电脑</button></div></section>
+<section id=panel hidden>
+<select id=mode><option value=raw>原文输入</option><option value=ai>识别后自动润色</option></select>
+<button id=mic class=main>按住说话 · 松开识别</button>
+<label><input id=auto type=checkbox> 松开后自动输入电脑当前窗口</label>
+<p>先在电脑点好输入框。单次最长 30 秒。</p>
+<textarea id=text placeholder="识别结果可编辑，也可以直接在这里输入文字"></textarea>
+<div class=row><button onclick="restore()">原文</button><button onclick="polish()">润色</button><button class=main onclick="send('paste')">发送</button></div>
+<div class=row><button onclick="send('copy')">复制到电脑</button><button onclick="send('undo')">撤销</button><button onclick="send('enter')">回车</button></div>
+<details><summary>麦克风无法开启？用手机录音文件</summary><input type=file id=file accept="audio/*" capture><p>只识别前 30 秒，最大 5 MB。</p></details>
+<p>发送会覆盖电脑剪贴板。避免在密码框中使用。电脑端可随时取消配对。</p></section>
+<script>
+const $=id=>document.getElementById(id),mic=$('mic'),msg=t=>$('status').textContent=t
+let raw='',rec=null,busy=false
+function show(ok){$('pair').hidden=ok;$('panel').hidden=!ok;msg(ok?'● 已连接电脑 · 本地处理':'等待配对')}
+async function req(path,body=''){
+ let r=await fetch('/'+path,{method:'POST',headers:{Authorization:'Bearer '+(localStorage.keycn||'')},body})
+ if(!r.ok)throw Error('连接失败，请检查网络')
+ let j=await r.json();if(j.pair){show(false);throw Error('请先配对')}if(j.error)throw Error(j.error);return j
+}
+async function task(fn){if(busy||rec)return;busy=true;try{await fn()}catch(e){msg(e.message)}finally{busy=false}}
+function pairPhone(){task(async()=>{localStorage.keycn=(await req('pair',$('pin').value.trim())).token;$('pin').value='';show(true)})}
+function restore(){if(raw)$('text').value=raw}
+function polish(){task(async()=>{let v=$('text').value.trim();if(!v)return;raw=v;msg('正在润色…');$('text').value=(await req('polish',v)).text;msg('请核对内容')})}
+async function output(path,ticket){await req(path,JSON.stringify({text:$('text').value,ticket}));msg(path==='copy'?'已复制到电脑':'已向电脑发送操作')}
+function send(p){if((p==='enter'||p==='undo')&&!confirm('确认向电脑当前窗口发送'+(p==='enter'?'回车':'撤销')+'？'))return;task(()=>output(p))}
+async function recognize(path,data,ticket){msg('正在电脑上处理…');let j=await req(path,data);raw=j.raw;$('text').value=j.text;msg('识别完成，请核对');if(ticket)await output('paste',ticket)}
+$('file').onchange=e=>{let f=e.target.files[0];if(f)task(()=>f.size>5000000?msg('文件太大'):recognize($('mode').value==='ai'?'fileai':'file',f));e.target.value=''}
+function clearRec(r){clearInterval(r.timer);if(r.stream)r.stream.getTracks().forEach(t=>t.stop());if(r.node)r.node.disconnect();if(r.ctx)r.ctx.close();mic.className='main';mic.textContent='按住说话 · 松开识别';rec=null}
+function stop(cancel){
+ let r=rec;if(!r)return;clearRec(r)
+ if(cancel||!r.chunks.length){msg('已取消。首次允许麦克风后请重新按住');return}
+ task(async()=>{let a=new Float32Array(r.chunks.length*4096);r.chunks.forEach((c,i)=>a.set(c,i*4096));let ratio=r.rate/16000,b=new Int16Array(Math.floor(a.length/ratio));for(let i=0;i<b.length;i++){let s=0,k=Math.floor(i*ratio),n=Math.floor((i+1)*ratio);for(let j=k;j<n;j++)s+=a[j];b[i]=Math.max(-32768,Math.min(32767,s*32767/(n-k)))}await recognize($('mode').value,b.buffer,r.ticket)})
+}
+mic.oncontextmenu=e=>e.preventDefault()
+mic.onpointerdown=async e=>{
+ if(busy||rec)return;e.preventDefault();mic.setPointerCapture(e.pointerId)
+ let r=rec={chunks:[]};msg('正在打开麦克风…')
+ try{
+ r.ctx=new AudioContext();r.ctx.resume();r.rate=r.ctx.sampleRate
+ if($('auto').checked){let j=await req('start');if(rec!==r)return;r.ticket=j.ticket}
+ let s=await navigator.mediaDevices.getUserMedia({audio:true});if(rec!==r){s.getTracks().forEach(t=>t.stop());return}
+ r.stream=s;r.source=r.ctx.createMediaStreamSource(s);r.node=r.ctx.createScriptProcessor(4096,1,1)
+ r.node.onaudioprocess=e=>r.chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));r.source.connect(r.node);r.node.connect(r.ctx.destination)
+ mic.className='main live';mic.textContent='正在听 · 松开结束';msg('录音中');let i=0;r.timer=setInterval(()=>{msg('录音中 '+(++i)+' / 30 秒');if(i>=30)stop(false)},1000)
+ }catch(err){if(rec===r){clearRec(r);msg('请允许麦克风，或使用下方录音文件入口')}}
+}
+mic.onpointerup=()=>stop(false);mic.onpointercancel=()=>stop(true);document.onvisibilitychange=()=>{if(document.hidden)stop(true)}
+task(async()=>show((await req('ping')).ok))
+</script></html>
